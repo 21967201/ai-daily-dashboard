@@ -12,6 +12,7 @@ concurrency:
 
 permissions:
   contents: write
+  issues: write
 
 jobs:
   update:
@@ -49,3 +50,39 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           command: pages deploy . --project-name=ai-daily-dashboard --branch=main
+
+      - name: Close failure issue after success
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          title="部署失败：Daily AI Report Update"
+          num=$(gh issue list --state open --search "$title in:title" --json number --jq '.[0].number // empty')
+          if [ -n "$num" ]; then
+            gh issue close "$num" --comment "本次运行已恢复成功，自动关闭。"
+          fi
+
+      - name: Notify deployment failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          body=$(printf '%s\n' \
+            "运行 #$RUN_NUMBER 失败。" \
+            "" \
+            "- 触发方式: $EVENT_NAME" \
+            "- 分支: $REF_NAME" \
+            "- 运行地址: $RUN_URL" \
+            "" \
+            "请检查 Actions 日志后重试。")
+          title="部署失败：Daily AI Report Update"
+          existing=$(gh issue list --state open --search "$title in:title" --json number --jq '.[0].number // empty')
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body "$body"
+          else
+            gh issue create --title "$title" --body "$body" --label "" 2>/dev/null || gh issue create --title "$title" --body "$body"
+          fi
